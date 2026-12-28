@@ -1,0 +1,58 @@
+version: 2.1
+
+parameters:
+  slug:
+    type: string
+    default: ""
+  t0:
+    type: string
+    default: "0"
+  t1:
+    type: string
+    default: ""
+  workers:
+    type: string
+    default: "2"
+  crf:
+    type: string
+    default: "16"
+
+jobs:
+  render:
+    resource_class: large          # 4 vCPU / 8 GB RAM
+    docker:
+      - image: cimg/python:3.12
+    steps:
+      - checkout
+      - run:
+          name: install ffmpeg, fonts, python deps
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation
+            echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
+            sudo apt-get install -y -qq ttf-mscorefonts-installer || true
+            fc-cache -f
+            python3 -m pip install --quiet skia-python==144.1 numpy==2.5.5 pillow==13.0.0
+      - run:
+          name: stage engine + project
+          command: |
+            mkdir -p work "$HOME/.hermes/skills/creative"
+            tar -xzf "inputs/<< pipeline.parameters.slug >>.tar.gz" -C work
+            if [ -d work/engine ]; then cp -a work/engine/. "$HOME/.hermes/skills/creative/"; fi
+            sed -i 's/^MAX_WORKERS = .*/MAX_WORKERS = 64/' "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py"
+      - run:
+          name: render
+          command: |
+            mkdir -p work/out
+            python3 "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py" \
+              --project work --t0 "<< pipeline.parameters.t0 >>" --t1 "<< pipeline.parameters.t1 >>" \
+              --size 1920x1080 --workers "<< pipeline.parameters.workers >>" \
+              --crf "<< pipeline.parameters.crf >>" --out work/out/seg.mp4
+      - store_artifacts:
+          path: work/out/seg.mp4
+          destination: seg.mp4
+
+workflows:
+  render:
+    jobs:
+      - render
