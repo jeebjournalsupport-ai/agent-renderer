@@ -47,7 +47,7 @@ jobs:
             python3 "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py" \
               --project work --t0 "<< pipeline.parameters.t0 >>" --t1 "<< pipeline.parameters.t1 >>" \
               --size 1920x1080 --workers "<< pipeline.parameters.workers >>" \
-              --crf "<< pipeline.parameters.crf >>" --out work/out/seg.mp4
+              --crf "<< pipeline.parameters.crf >>" --out out/seg.mp4
       - store_artifacts:
           path: work/out/seg.mp4
           destination: seg.mp4
