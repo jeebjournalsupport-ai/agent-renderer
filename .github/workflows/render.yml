@@ -1,0 +1,48 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      slug:    {description: "project slug (inputs/<slug>.tar.gz)", required: true}
+      t0:      {description: "start seconds", required: true, default: "0"}
+      t1:      {description: "end seconds", required: true}
+      workers: {description: "render workers", required: true, default: "2"}
+      crf:     {description: "x264 crf", required: true, default: "16"}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install ffmpeg, fonts and python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation
+          echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
+          sudo apt-get install -y -qq ttf-mscorefonts-installer || true
+          fc-cache -f
+          python3 -m pip install --quiet skia-python==144.1 numpy==2.5.5 pillow==13.0.0
+
+      - name: stage engine + project
+        run: |
+          mkdir -p work "$HOME/.hermes/skills/creative"
+          tar -xzf "inputs/${{ github.event.inputs.slug }}.tar.gz" -C work
+          if [ -d work/engine ]; then cp -a work/engine/. "$HOME/.hermes/skills/creative/"; fi
+          if [ -d "$HOME/.hermes/skills/creative/documentary-master/scripts/v6" ]; then
+            sed -i 's/^MAX_WORKERS = .*/MAX_WORKERS = 64/' "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py"
+          fi
+
+      - name: render
+        run: |
+          mkdir -p work/out
+          python3 "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py" \
+            --project work --t0 "${{ github.event.inputs.t0 }}" --t1 "${{ github.event.inputs.t1 }}" \
+            --size 1920x1080 --workers "${{ github.event.inputs.workers }}" \
+            --crf "${{ github.event.inputs.crf }}" --out work/out/seg.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seg-${{ github.event.inputs.slug }}-${{ github.run_id }}
+          path: work/out/seg.mp4
+          if-no-files-found: error
