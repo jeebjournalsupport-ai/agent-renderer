@@ -18,7 +18,7 @@ jobs:
       - name: install ffmpeg, fonts and python deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-liberation
+          sudo apt-get install -y -qq ffmpeg fontconfig fonts-dejavu-core fonts-liberation libglib2.0-0 libgl1 libegl1 libgles2 libx11-6 libxext6
           echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
           sudo apt-get install -y -qq ttf-mscorefonts-installer || true
           fc-cache -f
