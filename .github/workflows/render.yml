@@ -39,7 +39,7 @@ jobs:
           python3 "$HOME/.hermes/skills/creative/documentary-master/scripts/v6/v6_render.py" \
             --project work --t0 "${{ github.event.inputs.t0 }}" --t1 "${{ github.event.inputs.t1 }}" \
             --size 1920x1080 --workers "${{ github.event.inputs.workers }}" \
-            --crf "${{ github.event.inputs.crf }}" --out work/out/seg.mp4
+            --crf "${{ github.event.inputs.crf }}" --out out/seg.mp4
 
       - uses: actions/upload-artifact@v4
         with:
