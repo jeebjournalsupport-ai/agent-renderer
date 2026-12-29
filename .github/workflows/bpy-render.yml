@@ -1,0 +1,80 @@
+name: bpy-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      shot:
+        description: 'hero shot: A (painting dolly) or B (3D title)'
+        default: 'A'
+      n:
+        description: 'number of frames to render'
+        default: '48'
+      start:
+        description: 'first frame'
+        default: '0'
+      chunk:
+        description: 'frames per job'
+        default: '5'
+      samples:
+        description: 'cycles samples'
+        default: '10'
+      w:
+        description: 'width'
+        default: '1920'
+      h:
+        description: 'height'
+        default: '1080'
+      tag:
+        description: 'artifact tag'
+        default: 'demo'
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      chunks: ${{ steps.split.outputs.chunks }}
+    steps:
+      - id: split
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          n, start, chunk = int("${{ inputs.n }}"), int("${{ inputs.start }}"), int("${{ inputs.chunk }}")
+          frames = list(range(start, start + n))
+          groups = [frames[i:i + chunk] for i in range(0, len(frames), chunk)]
+          print("chunks=" + json.dumps([f"{g[0]}:{g[-1] + 1}" for g in groups]))
+          PY
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        range: ${{ fromJSON(needs.prepare.outputs.chunks) }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: apt libs + fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core curl
+      - name: install bpy
+        run: |
+          python -m pip install -q --upgrade pip
+          pip install -q bpy==5.3.1
+      - name: fetch scene bundle
+        run: |
+          mkdir -p bpyproj
+          curl -fsSL "https://raw.githubusercontent.com/jeebjournalsupport-ai/agent-renderer/main/inputs/bpy-${{ inputs.tag }}.tar.gz" | tar xz -C bpyproj
+          ls -la bpyproj bpyproj/blender bpyproj/assets/photos
+      - name: render frames
+        run: |
+          python bpyproj/blender/scene.py --shot "${{ inputs.shot }}" --frames "${{ matrix.range }}" \
+            --w "${{ inputs.w }}" --h "${{ inputs.h }}" --samples "${{ inputs.samples }}" \
+            --outdir frames
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bpy-${{ inputs.tag }}-${{ inputs.shot }}-${{ strategy.job-index }}
+          path: frames
+          retention-days: 3
