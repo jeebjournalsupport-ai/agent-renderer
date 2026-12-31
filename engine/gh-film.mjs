@@ -85,6 +85,7 @@ function doConcat() {
   const files = fs.readdirSync(dir).filter(f => /^chunk_.*\.mp4$/.test(f))
     .sort((a, b) => parseInt(a.replace(/\D+/g, ""), 10) - parseInt(b.replace(/\D+/g, ""), 10));
   if (!files.length) throw new Error(`no chunk_*.mp4 in ${dir}`);
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   const list = path.join(dir, "concat.txt");
   fs.writeFileSync(list, files.map(f => `file '${path.resolve(dir, f)}'`).join("\n") + "\n");
   execFileSync("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", out], { stdio: "inherit" });
@@ -93,6 +94,7 @@ function doConcat() {
 
 function doAudio() {
   const out = arg("out");
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   const video = arg("video");
   const py = process.env.PYTHON || "python3";
   const noVoice = flag("no-voice");
