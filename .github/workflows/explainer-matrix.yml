@@ -1,0 +1,148 @@
+name: explainer-matrix
+
+# Parallel matrix render for the explainer-video engine (pure CPU, no secrets needed).
+# 20 free public-repo runners x 4 vCPU = 80 vCPU. Inputs only; no API keys are stored or used.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "style id (e.g. lemmino-noir-dossier) or path to a project index.html relative to engine/ (e.g. ../scenes/demo/index.html)"
+        default: "lemmino-noir-dossier"
+      chunks:
+        description: "parallel chunks (1-20)"
+        default: "8"
+      fps:
+        description: "fps"
+        default: "30"
+      aspect:
+        description: "16:9 or 9:16"
+        default: "16:9"
+      with_voice:
+        description: "generate neural TTS voice (edge-tts, keyless) + mix"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      duration: ${{ steps.read.outputs.duration }}
+      chunks: ${{ steps.read.outputs.chunks }}
+      indices: ${{ steps.read.outputs.indices }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install node deps
+        working-directory: engine
+        run: npm ci --no-audit --no-fund
+      - name: Read film meta + build matrix indices
+        id: read
+        working-directory: engine
+        run: |
+          node gh-film.mjs meta "${{ inputs.target }}" --out meta.json
+          D=$(node -e "console.log(JSON.parse(require('fs').readFileSync('meta.json','utf8')).duration)")
+          N=${{ inputs.chunks }}
+          if [ "$N" -gt 20 ]; then N=20; fi
+          if [ "$N" -lt 1 ]; then N=1; fi
+          IDX=$(node -e "const n=${N};console.log(JSON.stringify([...Array(n).keys()]))")
+          echo "duration=$D" >> "$GITHUB_OUTPUT"
+          echo "chunks=$N" >> "$GITHUB_OUTPUT"
+          echo "indices=$IDX" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meta
+          path: engine/meta.json
+          retention-days: 1
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        index: ${{ fromJSON(needs.plan.outputs.indices) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install node deps
+        working-directory: engine
+        run: npm ci --no-audit --no-fund
+      - name: Resolve Chrome
+        working-directory: engine
+        run: |
+          if [ ! -x /usr/bin/google-chrome ] && [ ! -x /usr/bin/chromium ] && [ ! -x /usr/bin/chromium-browser ]; then
+            npx playwright-core install --with-deps chromium
+          fi
+          node -e "import('./core/render/browser.mjs').then(m=>console.log('chrome:', m.findChromeExecutable()))"
+      - name: Render chunk ${{ matrix.index }}
+        working-directory: engine
+        run: |
+          node gh-film.mjs chunk "${{ inputs.target }}" \
+            --index ${{ matrix.index }} \
+            --count ${{ needs.plan.outputs.chunks }} \
+            --duration ${{ needs.plan.outputs.duration }} \
+            --fps ${{ inputs.fps }} \
+            --aspect ${{ inputs.aspect }} \
+            --out out/chunk_${{ matrix.index }}.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.index }}
+          path: engine/out/chunk_${{ matrix.index }}.mp4
+          retention-days: 1
+
+  merge:
+    needs: [plan, render]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install node + python deps
+        working-directory: engine
+        run: |
+          npm ci --no-audit --no-fund
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet edge-tts numpy scipy
+      - name: Download chunk artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: engine/chunks
+          merge-multiple: true
+      - name: Download meta
+        uses: actions/download-artifact@v4
+        with:
+          name: meta
+          path: engine/meta
+      - name: Concat chunks
+        working-directory: engine
+        run: node gh-film.mjs concat chunks --out out/final_silent.mp4
+      - name: Audio mix + mux
+        working-directory: engine
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.with_voice }}" != "true" ]; then EXTRA="--no-voice"; fi
+          node gh-film.mjs audio "${{ inputs.target }}" --video out/final_silent.mp4 --meta meta/meta.json --out out/final.mp4 $EXTRA
+      - name: Probe final
+        working-directory: engine
+        run: ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height -of default=nw=1 out/final.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-film
+          path: |
+            engine/out/final.mp4
+            engine/out/final.srt
+          retention-days: 7
